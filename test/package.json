@@ -1,0 +1,10 @@
+{
+  "name": "reader-extension-test",
+  "private": true,
+  "scripts": {
+    "test": "node test.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.61.0"
+  }
+}
