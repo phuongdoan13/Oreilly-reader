@@ -4,7 +4,7 @@
   'use strict';
   const cfg = globalThis.ORX_CONFIG;
   const root = document.documentElement;
-  const settings = { black: false, spread: false };
+  const settings = { black: false, spread: false, flip: true };
 
   let target = null;      // element holding the chapter
   let matchedBy = null;
@@ -24,6 +24,8 @@
   let departed = null;    // what the chapter looked like when a link away from it was clicked
   let fullLength = 0;     // text length of the chapter at the last good sync (a number only)
   let held = null;        // spread to return to while a re-render has emptied the chapter
+  let flip = null;        // page turn being animated: { apply, transition, started, animation }
+  let measured = null;    // the bars as last measured
 
   // ---------- finding the chapter ----------
 
@@ -227,7 +229,8 @@
 
   function applySpread() {
     const viewHeight = innerHeight;
-    const bars = insets();
+    // While a turn runs, hit testing sees only the page root, so bars would be missed.
+    const bars = (flip && measured) || (measured = insets());
     const top = bars.top + cfg.verticalPadding;
     const height = viewHeight - top - bars.bottom - cfg.verticalPadding;
     if (height < 160) return leaveSpread();
@@ -288,6 +291,7 @@
   }
 
   function removeSpread() {
+    endFlip();
     root.removeAttribute('data-orx-spread');
     clearMarks(['data-orx-unfix', 'data-orx-unclip', 'data-orx-unblock', 'data-orx-wide']);
     styleEl?.remove();
@@ -299,18 +303,91 @@
 
   // The user turned the spread off: stay at the same text in the normal layout.
   function leaveSpread(after = removeSpread) {
+    endFlip();
     const keep = layout?.current > 0 ? anchor?.node : null;
     after();
     if (keep?.isConnected) keep.parentElement.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
 
-  // Every page turn goes through here (a later page-flip animation can hook in).
+  // Every move between spreads goes through here.
   function goToSpread(n, { keepAnchor = false } = {}) {
     layout.current = clamp(n);
     scrollTo({ top: spreadY(layout.current), behavior: 'instant' });
     lastScrollY = scrollY;
     if (!keepAnchor) anchor = captureAnchor();
     updateUi();
+  }
+
+  // ---------- 3D page turn ----------
+
+  // The browser animates its own pictures of the screen before and after the move
+  // (View Transitions), so no part of the chapter is copied.
+  function flipTo(n, direction) {
+    if (!settings.flip || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return goToSpread(n);
+    }
+    // Only the page area is cut out as the sheet. As it lifts toward the reader it grows,
+    // passing in front of the site's bars.
+    const box = target.getBoundingClientRect();
+    const left = Math.max(0, box.left - 12);
+    const clipPath = 'inset(' + (layout.top - cfg.verticalPadding) + 'px ' + Math.max(0, innerWidth - box.right - 12) + 'px ' +
+      layout.bottom + 'px ' + left + 'px)';
+    // Darkening shows the sheet on a light page; on true black it has to be lifted instead.
+    const shade = settings.black ? 'contrast(0.78)' : 'brightness(0.7)';
+    const sheet = (angle, filter) => ({ transform: 'perspective(3600px) rotateY(' + angle + 'deg)', transformOrigin: left + 'px 50%', filter });
+    const flat = sheet(0, settings.black ? 'contrast(1)' : 'brightness(1)');
+    const lifted = sheet(-90, shade);
+
+    let applied = false;
+    const apply = () => {
+      if (applied || !layout) return;
+      applied = true;
+      goToSpread(n);
+    };
+    const moving = '::view-transition-' + (direction > 0 ? 'old' : 'new') + '(root)';
+    // The clip must be a plain style rule. Inside the animation, Chrome 159 crashed the
+    // tab when a running turn was skipped (a second key press).
+    const clip = document.createElement('style');
+    clip.id = 'orx-turn';
+    clip.textContent = 'html[data-orx-turn]' + moving + '{clip-path:' + clipPath + '}';
+    root.append(clip);
+    root.setAttribute('data-orx-turn', direction > 0 ? 'next' : 'prev');
+    const transition = document.startViewTransition(apply);
+    const current = flip = { apply, transition, started: false };
+    // A skipped turn rejects these; the move still happens.
+    transition.updateCallbackDone.catch(() => {});
+    transition.ready.then(() => {
+      current.started = true;
+      // Forward: the old sheet lifts away. Back: the previous sheet swings down again.
+      current.animation = root.animate(direction > 0 ? [flat, lifted] : [lifted, flat], {
+        duration: 550, easing: 'cubic-bezier(0.45, 0, 0.35, 1)', fill: 'both',
+        pseudoElement: moving,
+      });
+    }, () => {});
+    transition.finished.catch(() => {}).then(() => {
+      // It holds its last frame, and would apply to the next turn too if not cancelled.
+      current.animation?.cancel();
+      if (flip !== current) return;
+      flip = null;
+      cleanFlip();
+      schedule(); // measure again now that the page can be hit
+    });
+  }
+
+  // Finish a turn at once, so that whatever comes next starts from the right place.
+  function endFlip() {
+    if (!flip) return;
+    const { apply, transition, animation } = flip;
+    flip = null;
+    apply();
+    animation?.cancel();
+    transition.skipTransition();
+    cleanFlip();
+  }
+
+  function cleanFlip() {
+    root.removeAttribute('data-orx-turn');
+    document.getElementById('orx-turn')?.remove();
   }
 
   // ---------- chapters ----------
@@ -374,18 +451,26 @@
   function turn(direction, repeated = false) {
     if (!layout || intent?.wait) return; // the next chapter is still loading
     intent = null;
+    // A turn the browser has not started yet is left to run: skipping it that early raises
+    // an error. Any other turn is finished at once.
+    const starting = !!flip && !flip.started;
+    if (starting) flip.apply();
+    else endFlip();
     const p = position();
+    // A held key flicks through without animating.
+    const move = (n) => (repeated || starting ? goToSpread(n) : flipTo(n, direction));
     if (direction > 0) {
-      if (p < layout.count - 1 - 0.01) goToSpread(Math.floor(p + 0.01) + 1);
+      if (p < layout.count - 1 - 0.01) move(Math.floor(p + 0.01) + 1);
       else if (!repeated) changeChapter('next'); // a held key stops at the chapter end
     } else if (p > 0.01) {
-      goToSpread(Math.ceil(p - 0.01) - 1);
+      move(Math.ceil(p - 0.01) - 1);
     } else if (!repeated) {
       changeChapter('prev');
     }
   }
 
   function pathChanged() {
+    endFlip();
     const previous = lastPath;
     const first = previous === null;
     lastPath = location.pathname;
@@ -511,7 +596,7 @@
   }
 
   const resizeObserver = new ResizeObserver(() => schedule());
-  const ours = (node) => node === styleEl || node === ui?.host || node.id === 'orx-vars' || node.id === 'orx-ui';
+  const ours = (node) => node === styleEl || node === ui?.host || ['orx-vars', 'orx-ui', 'orx-turn'].includes(node.id);
 
   new MutationObserver((records) => {
     let relevant = false;
@@ -650,6 +735,20 @@
   }, true);
   addEventListener('mouseup', () => { mouseDown = false; }, true);
 
+  // While a turn runs, every press lands on the page root. Pass presses on the arrow
+  // buttons through; any other press just finishes the turn.
+  addEventListener('mousedown', (e) => {
+    if (!flip || !ui || !e.isTrusted || e.button !== 0 || e.target !== root) return;
+    for (const [name, direction] of [['prev', -1], ['next', 1]]) {
+      const r = ui.shadow.querySelector('.' + name).getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+        e.preventDefault();
+        return turn(direction);
+      }
+    }
+    if (flip.started) endFlip();
+  }, true);
+
   // After free scrolling (trackpad, find in page), settle on a whole spread.
   // Outside the chapter's range scrolling stays free, so footers stay readable.
   addEventListener('scrollend', () => {
@@ -701,7 +800,7 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    for (const key of ['black', 'spread']) if (key in changes) settings[key] = !!changes[key].newValue;
+    for (const key of ['black', 'spread', 'flip']) if (key in changes) settings[key] = !!changes[key].newValue;
     sync();
   });
 

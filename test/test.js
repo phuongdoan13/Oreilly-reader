@@ -687,6 +687,107 @@ async function walk(page) {
     assert.equal(JSON.parse(text).readerPath, false);
   });
 
+  // The page-turn animation now running, if any.
+  const turning = () => page.evaluate(() => document.getAnimations()
+    // Finished ones count too: one left holding its last frame would distort the next turn.
+    .filter((a) => a.effect.pseudoElement?.startsWith('::view-transition'))
+    .map((a) => a.effect.pseudoElement));
+  const turnDone = () => page.locator('html[data-orx-turn]').count().then((n) => n === 0);
+
+  await check('3D page turn: old sheet lifts forward, previous sheet swings back, then cleans up', async () => {
+    await set({ spread: true, black: false, flip: true });
+    await fresh();
+    for (const [key, side, now] of [['ArrowRight', 'old', 2], ['ArrowLeft', 'new', 1]]) {
+      await press(page, key, 200);
+      assert.deepEqual(await turning(), ['::view-transition-' + side + '(root)']);
+      await page.screenshot({ path: SHOTS + '/flip-' + side + '.png' });
+      await settle(page, 700);
+      assert.deepEqual([await turning(), await turnDone(), (await counter(page)).now], [[], true, now]);
+    }
+  });
+
+  await check('3D page turn: later turns move only the sheet', async () => {
+    await fresh();
+    for (const [key, still] of [['ArrowRight', 'new'], ['ArrowRight', 'new'], ['ArrowLeft', 'old'], ['ArrowRight', 'new']]) {
+      await press(page, key, 250);
+      assert.equal(await page.evaluate((side) => getComputedStyle(document.documentElement, '::view-transition-' + side + '(root)').transform, still), 'none');
+      await settle(page, 600);
+      assert.deepEqual(await turning(), []);
+    }
+  });
+
+  await check('3D page turn: arrow button clicks during a turn are not lost', async () => {
+    for (const gap of [30, 150, 400]) {
+      await fresh();
+      const box = await page.locator('#orx-ui .next').boundingBox();
+      for (let i = 0; i < 4; i++) {
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await settle(page, gap);
+      }
+      await settle(page, 900);
+      assert.equal((await counter(page)).now, 5, 'gap ' + gap);
+    }
+  });
+
+  await check('3D page turn: a re-layout mid-turn keeps a bar found only by position', async () => {
+    await fresh();
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;top:0;left:0;right:0;height:100px;background:#fafafa"></div>'));
+    await settle(page);
+    const before = [(await state(page)).h, (await counter(page)).total];
+    await press(page, 'ArrowRight', 150);
+    await page.evaluate(() => document.querySelector('footer.legal').append('.'));
+    await settle(page, 150);
+    assert.deepEqual([(await state(page)).h, (await counter(page)).total], before);
+    await settle(page, 900);
+    assert.deepEqual([(await state(page)).h, (await counter(page)).total, (await counter(page)).now], [...before, 2]);
+  });
+
+  await check('3D page turn: quick presses lose no pages', async () => {
+    await fresh();
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
+    await settle(page, 900);
+    assert.deepEqual([(await counter(page)).now, await turnDone()], [5, true]);
+  });
+
+  await check('3D page turn: interrupting a running turn or resizing does not crash the tab', async () => {
+    await fresh();
+    for (let i = 0; i < 6; i++) await press(page, i % 3 === 2 ? 'ArrowLeft' : 'ArrowRight', 150);
+    assert.equal((await counter(page)).now, 3);
+    await press(page, 'ArrowRight', 150);
+    await page.setViewportSize({ width: 1300, height: 850 });
+    await settle(page, 700);
+    assert.deepEqual([await turnDone(), await page.locator('#orx-turn').count()], [true, 0]);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await settle(page);
+  });
+
+  await check('3D page turn: turning the spread off mid-turn cleans up', async () => {
+    await fresh();
+    await press(page, 'ArrowRight', 150);
+    await set({ spread: false });
+    assert.deepEqual([await turning(), await turnDone(), (await state(page)).spread], [[], true, false]);
+    await set({ spread: true });
+  });
+
+  await check('3D page turn: none when switched off or with reduced motion', async () => {
+    for (const [values, motion] of [[{ flip: false }, 'no-preference'], [{ flip: true }, 'reduce']]) {
+      await set(values);
+      await page.emulateMedia({ reducedMotion: motion });
+      await fresh();
+      await press(page, 'ArrowRight', 150);
+      assert.deepEqual([await turning(), (await counter(page)).now], [[], 2]);
+    }
+    await page.emulateMedia({ reducedMotion: null });
+  });
+
+  await check('3D page turn works on true black', async () => {
+    await set({ black: true });
+    await fresh();
+    await press(page, 'ArrowRight', 250);
+    assert.equal((await turning()).length, 1);
+    await page.screenshot({ path: SHOTS + '/flip-black.png' });
+  });
+
   await check('no page errors and no unexpected requests', async () => {
     assert.deepEqual(errors, []);
     assert.deepEqual(blocked.filter((u) => !u.endsWith('favicon.ico')), []);

@@ -73,6 +73,15 @@ html[data-orx-black] [data-orx-light]:not(#_a):not(#_b):not(#_c):not(#_d) {
 }
 html[data-orx-black] a[data-orx-light]:not(#_a):not(#_b):not(#_c):not(#_d) { color: #8ab4f8 !important; }
 
+/* ---------- 3D page turn (content.js animates the sheet) ---------- */
+html[data-orx-turn]::view-transition { pointer-events: none; }
+/* A part of the site with its own transition name would move apart from the sheet. */
+html[data-orx-turn] body, html[data-orx-turn] body * { view-transition-name: none !important; }
+html[data-orx-turn]::view-transition-group(root) { animation: none; }
+html[data-orx-turn]::view-transition-old(root),
+html[data-orx-turn]::view-transition-new(root) { animation: none; mix-blend-mode: normal; background-color: Canvas; }
+html[data-orx-turn="next"]::view-transition-old(root) { z-index: 1; }
+
 /* ---------- Spread (needs column-height / column-wrap, Chrome 145+) ---------- */
 html[data-orx-spread] { scroll-behavior: auto !important; overflow-anchor: none !important; scroll-snap-type: none !important; }
 html[data-orx-spread],

@@ -1,9 +1,9 @@
-const boxes = ['black', 'spread'].map((id) => document.getElementById(id));
+const boxes = ['black', 'spread', 'flip'].map((id) => document.getElementById(id));
 const status = document.getElementById('status');
 const out = document.getElementById('out');
 
 const show = (values) => boxes.forEach((b) => { if (b.id in values) b.checked = !!values[b.id]; });
-chrome.storage.local.get({ black: false, spread: false }).then(show);
+chrome.storage.local.get({ black: false, spread: false, flip: true }).then(show);
 chrome.storage.onChanged.addListener((changes) => {
   show(Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v.newValue])));
 });

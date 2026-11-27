@@ -1,6 +1,6 @@
 # Reader Black & Spread
 
-A personal Chrome extension for the O'Reilly book reader (learning.oreilly.com). It adds a true black theme and a two-page spread. Unofficial, not affiliated with O'Reilly. Needs Chrome 145 or newer.
+A personal Chrome extension for the O'Reilly book reader (learning.oreilly.com). It adds a true black theme and a two-page spread with a 3D page turn. Unofficial, not affiliated with O'Reilly. Needs Chrome 145 or newer.
 
 **It has only been tested on a made-up mock page, never on the real site.**
 
@@ -10,7 +10,7 @@ A personal Chrome extension for the O'Reilly book reader (learning.oreilly.com).
 2. Click **Load unpacked** and choose the `extension` folder.
 3. Open (or reload) a book chapter.
 
-Both modes start off. Turn them on with a shortcut or the toolbar popup.
+Both modes start off. Turn them on with a shortcut or the toolbar popup. The 3D page turn starts on and plays in the spread.
 
 ## Shortcuts (on a chapter page)
 
@@ -56,11 +56,19 @@ Black theme:
 - Outside the chapter, light surfaces and dark text are recoloured from their computed colours. Not covered: pseudo-elements, shadow DOM, hover states, colours written in formats other than `rgb()`, and icons with a fixed dark fill.
 - On a chapter page being loaded, everything is briefly painted black with light text (for up to 5 seconds if no chapter is found). Moving to a chapter from elsewhere without a full page load does not get this.
 
-No page-flip animation or voice-over yet.
+Page turn:
+
+- The whole spread swings as one sheet hinged on its left edge, not a single leaf over the middle. A true leaf would need a copy of the chapter, which the extension does not make.
+- It plays only between spreads of one chapter, not when changing chapter. Holding a key flicks through without it.
+- The lifting sheet passes in front of the site's top and bottom bars.
+- While it is moving (about half a second), a click on anything but the arrow buttons only finishes the turn.
+- It is off when the system asks for reduced motion, and can be switched off in the popup.
+
+No voice-over yet.
 
 ## Terms of use
 
-The extension only restyles the chapter the site has already shown you. It makes no network requests, does not save or export book text, hides no notices, and changes chapter only when you press a key or click. It stores your two on/off settings, and, when you turn past a chapter's end, briefly notes in the tab's session storage the direction, the time and the previous page path (which names the book). The site's own scripts can read that note.
+The extension only restyles the chapter the site has already shown you. It makes no network requests, does not save or export book text, hides no notices, and changes chapter only when you press a key or click. It stores your three on/off settings, and, when you turn past a chapter's end, briefly notes in the tab's session storage the direction, the time and the previous page path (which names the book). The site's own scripts can read that note.
 
 O'Reilly's [Membership Agreement](https://www.oreilly.com/membership-agreement) (last updated 2024-10-09) and [Terms of Service](https://www.oreilly.com/terms/) (2019-12-19) were read on 2026-11-26. Neither mentions browser extensions. Clauses that could apply, summarised:
 
